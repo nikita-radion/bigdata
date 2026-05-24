@@ -1,0 +1,147 @@
+services:
+  postgres:
+    image: postgres:15
+    container_name: spark_etl_postgres
+    environment:
+      POSTGRES_DB: etl_lab
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres:/docker-entrypoint-initdb.d
+      - ./исходные данные:/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - etl_net
+
+  spark-master:
+    build:
+      context: .
+      dockerfile: ./spark/Dockerfile
+    image: spark-etl:3.5.0
+    container_name: spark-master
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master"]
+    environment:
+      - SPARK_MASTER_HOST=spark-master
+    ports:
+      - "8080:8080"
+      - "7077:7077"
+    volumes:
+      - ./spark:/opt/spark-apps
+      - ./jars:/opt/spark-jars
+    networks:
+      - etl_net
+
+  spark-worker:
+    build:
+      context: .
+      dockerfile: ./spark/Dockerfile
+    image: spark-etl:3.5.0
+    container_name: spark-worker
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077"]
+    environment:
+      - SPARK_WORKER_MEMORY=2G
+      - SPARK_WORKER_CORES=2
+    depends_on:
+      - spark-master
+    volumes:
+      - ./spark:/opt/spark-apps
+      - ./jars:/opt/spark-jars
+    networks:
+      - etl_net
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.3
+    container_name: spark_etl_clickhouse
+    environment:
+      CLICKHOUSE_PASSWORD: clickhouse
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    volumes:
+      - chdata:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--password", "clickhouse", "--query", "SELECT 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - etl_net
+
+  cassandra:
+    image: cassandra:4.1
+    container_name: spark_etl_cassandra
+    ports:
+      - "9042:9042"
+    volumes:
+      - cassdata:/var/lib/cassandra
+    healthcheck:
+      test: ["CMD", "cqlsh", "-e", "DESCRIBE KEYSPACES"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+    networks:
+      - etl_net
+
+  neo4j:
+    image: neo4j:5
+    container_name: spark_etl_neo4j
+    environment:
+      NEO4J_AUTH: neo4j/neo4jpass
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    volumes:
+      - neo4jdata:/data
+    healthcheck:
+      test: ["CMD", "cypher-shell", "-u", "neo4j", "-p", "neo4jpass", "RETURN 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - etl_net
+
+  mongodb:
+    image: mongo:7
+    container_name: spark_etl_mongodb
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodata:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.runCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - etl_net
+
+  valkey:
+    image: valkey/valkey:7
+    container_name: spark_etl_valkey
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - etl_net
+
+volumes:
+  pgdata:
+  chdata:
+  cassdata:
+  neo4jdata:
+  mongodata:
+
+networks:
+  etl_net:
+    driver: bridge

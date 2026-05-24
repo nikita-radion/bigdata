@@ -1,0 +1,102 @@
+services:
+  data-prep:
+    image: alpine:3.19
+    container_name: trino_lab_data_prep
+    volumes:
+      - ./исходные данные:/src:ro
+      - shared_data:/data
+    command: >
+      sh -c "
+        cp '/src/MOCK_DATA.csv' /data/mock_data_0.csv &&
+        cp '/src/MOCK_DATA (1).csv' /data/mock_data_1.csv &&
+        cp '/src/MOCK_DATA (2).csv' /data/mock_data_2.csv &&
+        cp '/src/MOCK_DATA (3).csv' /data/mock_data_3.csv &&
+        cp '/src/MOCK_DATA (4).csv' /data/mock_data_4.csv &&
+        cp '/src/MOCK_DATA (5).csv' /data/mock_data_5.csv &&
+        cp '/src/MOCK_DATA (6).csv' /data/mock_data_6.csv &&
+        cp '/src/MOCK_DATA (7).csv' /data/mock_data_7.csv &&
+        cp '/src/MOCK_DATA (8).csv' /data/mock_data_8.csv &&
+        cp '/src/MOCK_DATA (9).csv' /data/mock_data_9.csv &&
+        echo 'Data prepared'
+      "
+
+  postgres:
+    image: postgres:15
+    container_name: trino_lab_postgres
+    environment:
+      POSTGRES_DB: trino_lab
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init-postgres:/docker-entrypoint-initdb.d
+      - shared_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d trino_lab"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    depends_on:
+      data-prep:
+        condition: service_completed_successfully
+    networks:
+      - trino_net
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.3
+    container_name: trino_lab_clickhouse
+    environment:
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_PASSWORD: clickhouse
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    volumes:
+      - chdata:/var/lib/clickhouse
+      - ./init-clickhouse:/docker-entrypoint-initdb.d
+      - shared_data:/data
+      - ./clickhouse-config/allow_nullable_key.xml:/etc/clickhouse-server/config.d/allow_nullable_key.xml:ro
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--password", "clickhouse", "--query", "SELECT 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    depends_on:
+      data-prep:
+        condition: service_completed_successfully
+    networks:
+      - trino_net
+
+  trino:
+    image: trinodb/trino:439
+    container_name: trino_lab_trino
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./trino/catalog:/etc/trino/catalog:ro
+      - ./trino/01_create_star_schema.sql:/etc/trino/01_create_star_schema.sql:ro
+      - ./trino/02_create_reports.sql:/etc/trino/02_create_reports.sql:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "trino --execute 'SELECT 1' || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+    networks:
+      - trino_net
+
+volumes:
+  pgdata:
+  chdata:
+  shared_data:
+
+networks:
+  trino_net:
+    driver: bridge
